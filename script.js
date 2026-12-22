@@ -6,6 +6,8 @@ let isMeasuring = false;
 let darkMode = true;
 let currentLocation = null; // The place shown in the panels: { lat, lng, name }
 let marker;
+let currentRoute = null; // GeoJSON line of the latest route
+let styleReady = false;
 
 // These will be populated by the Go backend
 let MAPBOX_ACCESS_TOKEN = '';
@@ -70,6 +72,12 @@ function initMap() {
 
     const loadingOverlay = document.getElementById("loading-overlay");
     loadingOverlay.style.display = "flex";
+
+    // Changing the map style removes the route, so it is drawn again for each style
+    map.on('style.load', () => {
+        styleReady = true;
+        showRoute();
+    });
 
     map.on('load', () => {
         loadingOverlay.style.display = "none";
@@ -160,7 +168,11 @@ function setupEventListeners() {
     document.getElementById("mode-toggle").addEventListener("click", () => {
         darkMode = !darkMode;
         document.body.classList.toggle("light-mode");
-        map?.setStyle(darkMode ? 'mapbox://styles/mapbox/dark-v10' : 'mapbox://styles/mapbox/light-v10');
+        if (map) {
+            styleReady = false;
+            // Without diff: false, Mapbox may not report when the new style is ready
+            map.setStyle(darkMode ? 'mapbox://styles/mapbox/dark-v10' : 'mapbox://styles/mapbox/light-v10', { diff: false });
+        }
         document.querySelector("#mode-toggle i").className = darkMode ? "fas fa-moon" : "fas fa-sun";
     });
 
@@ -590,33 +602,29 @@ function startVoiceRecognition() {
  * 6. MAP LAYER HELPERS
  */
 
+/** Adds the current route to the map, or updates it if it is already there. */
+function showRoute() {
+    if (!currentRoute || !styleReady) return;
+
+    if (map.getSource('route')) {
+        map.getSource('route').setData(currentRoute);
+        return;
+    }
+    map.addSource('route', { 'type': 'geojson', 'data': currentRoute });
+    map.addLayer({
+        'id': 'route',
+        'type': 'line',
+        'source': 'route',
+        'layout': { 'line-join': 'round', 'line-cap': 'round' },
+        'paint': { 'line-color': '#FFD700', 'line-width': 5 }
+    });
+}
+
 function drawRoute(route) {
     if (!map) return;
 
-    if (map.getSource('route')) {
-        map.getSource('route').setData({
-            'type': 'Feature',
-            'properties': {},
-            'geometry': route.geometry
-        });
-    } else {
-        map.addSource('route', {
-            'type': 'geojson',
-            'data': {
-                'type': 'Feature',
-                'properties': {},
-                'geometry': route.geometry
-            }
-        });
-        
-        map.addLayer({
-            'id': 'route',
-            'type': 'line',
-            'source': 'route',
-            'layout': { 'line-join': 'round', 'line-cap': 'round' },
-            'paint': { 'line-color': '#FFD700', 'line-width': 5 }
-        });
-    }
+    currentRoute = { 'type': 'Feature', 'properties': {}, 'geometry': route.geometry };
+    showRoute();
 
     // Zoom map to fit the route
     const bounds = route.geometry.coordinates.reduce((acc, coord) => {
