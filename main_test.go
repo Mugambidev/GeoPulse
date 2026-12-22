@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,33 @@ func TestConfigHandlerReturnsOnlyPublicMapboxToken(t *testing.T) {
 	}
 	if _, exists := config["weather_key"]; exists {
 		t.Fatal("weather key must not be returned to the browser")
+	}
+}
+
+func TestConfigHandlerRejectsMissingOrSecretToken(t *testing.T) {
+	for _, token := range []string{"", "pk_your_mapbox_public_token", "sk.secret-token"} {
+		t.Setenv("MAPBOX_TOKEN", token)
+
+		recorder := httptest.NewRecorder()
+		configHandler(recorder, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+
+		if recorder.Code != http.StatusServiceUnavailable {
+			t.Errorf("%q: expected status %d, got %d", token, http.StatusServiceUnavailable, recorder.Code)
+		}
+		if strings.Contains(recorder.Body.String(), "secret-token") {
+			t.Error("a secret token must not be returned to the browser")
+		}
+	}
+}
+
+func TestAppRunsWithoutItsSourceFolder(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	recorder := httptest.NewRecorder()
+	staticHandler(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "GeoPulse") {
+		t.Fatalf("expected the page to be served, got status %d", recorder.Code)
 	}
 }
 

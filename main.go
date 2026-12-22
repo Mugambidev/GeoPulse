@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv" // Import the loader
@@ -19,6 +21,11 @@ type PublicConfig struct {
 }
 
 var weatherClient = &http.Client{Timeout: 10 * time.Second}
+
+// Built into the program because hosts such as Vercel deploy only the compiled server.
+//
+//go:embed index.html script.js styles.css
+var embeddedFiles embed.FS
 
 var staticFiles = map[string]string{
 	"/":           "index.html",
@@ -48,16 +55,20 @@ func main() {
 }
 
 func configHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 
 	cfg := PublicConfig{
-		MapboxToken: os.Getenv("MAPBOX_TOKEN"),
+		MapboxToken: strings.TrimSpace(os.Getenv("MAPBOX_TOKEN")),
 	}
 
-	if cfg.MapboxToken == "" {
+	// Public tokens start with "pk."; a secret "sk." token must never reach the browser.
+	if !strings.HasPrefix(cfg.MapboxToken, "pk.") {
+		log.Println("MAPBOX_TOKEN is missing or is not a public token starting with pk.")
 		http.Error(w, "Map configuration is not available", http.StatusServiceUnavailable)
 		return
 	}
+
+	w.Header().Set("Content-Type", "application/json")
 
 	if err := json.NewEncoder(w).Encode(cfg); err != nil {
 		log.Printf("write public config response: %v", err)
@@ -147,5 +158,5 @@ func staticHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.ServeFile(w, r, filename)
+	http.ServeFileFS(w, r, embeddedFiles, filename)
 }

@@ -15,8 +15,14 @@ let MAPBOX_ACCESS_TOKEN = '';
 async function loadConfig() {
     try {
         const response = await fetch('/api/config');
-        if (!response.ok) throw new Error("Failed to fetch config");
-        
+        if (!response.ok) {
+            // 503 comes from the Go server; anything else means the server isn't there
+            showMapError(response.status === 503
+                ? "The map needs a Mapbox token. Set MAPBOX_TOKEN on the server and restart it."
+                : "The map can't load here because the GeoPulse server isn't running.");
+            return;
+        }
+
         const config = await response.json();
         
         MAPBOX_ACCESS_TOKEN = config.mapbox_token;
@@ -24,12 +30,22 @@ async function loadConfig() {
         initMap();
     } catch (err) {
         console.error("Could not load config from Go backend:", err);
-        showNotification("Map configuration could not be loaded.", "error");
+        showMapError("The map could not be loaded. Check your connection and refresh the page.");
     }
+}
+
+/** Replaces the map with a message that stays until the page is refreshed. */
+function showMapError(message) {
+    const overlay = document.getElementById("loading-overlay");
+    overlay.querySelector(".loader").style.display = "none";
+    overlay.querySelector("p").textContent = message;
+    overlay.setAttribute("role", "alert");
+    overlay.style.display = "flex";
 }
 
 document.addEventListener('DOMContentLoaded', () => {
     loadSavedLocations();
+    setupEventListeners();
     loadConfig(); // The entry point is now loadConfig
     
     // Set initial UI state
@@ -58,7 +74,14 @@ function initMap() {
         setupMapEvents();
     });
 
-    setupEventListeners();
+    map.on('error', ({ error }) => {
+        console.error("Mapbox error:", error);
+        if (error?.status === 401 || error?.status === 403) {
+            showMapError("Mapbox rejected the token. Check that it is valid and allows this website.");
+        }
+    });
+
+    checkUrlForLocation();
 }
 
 /**
@@ -121,7 +144,7 @@ function setupEventListeners() {
     document.getElementById("mode-toggle").addEventListener("click", () => {
         darkMode = !darkMode;
         document.body.classList.toggle("light-mode");
-        map.setStyle(darkMode ? 'mapbox://styles/mapbox/dark-v10' : 'mapbox://styles/mapbox/light-v10');
+        map?.setStyle(darkMode ? 'mapbox://styles/mapbox/dark-v10' : 'mapbox://styles/mapbox/light-v10');
         document.querySelector("#mode-toggle i").className = darkMode ? "fas fa-moon" : "fas fa-sun";
     });
 
@@ -175,8 +198,6 @@ function setupEventListeners() {
         }
         saveLocation(lat, lng, name);
     });
-
-    checkUrlForLocation();
 }
 
 /**
@@ -295,7 +316,7 @@ function centerOnUserLocation() {
     navigator.geolocation.getCurrentPosition(
         (position) => {
             const { latitude, longitude } = position.coords;
-            map.flyTo({ center: [longitude, latitude], zoom: 12, essential: true });
+            map?.flyTo({ center: [longitude, latitude], zoom: 12, essential: true });
             displayCoordinates(latitude, longitude);
             fetchLocationInsights(latitude, longitude);
             fetchElevation(latitude, longitude);
@@ -339,7 +360,7 @@ function updateSavedLocations() {
         const li = document.createElement("li");
         li.textContent = `${loc.name} (${loc.lat.toFixed(2)}, ${loc.lng.toFixed(2)})`;
         li.addEventListener("click", () => {
-            map.flyTo({ center: [loc.lng, loc.lat], zoom: 12 });
+            map?.flyTo({ center: [loc.lng, loc.lat], zoom: 12 });
         });
         list.appendChild(li);
     });

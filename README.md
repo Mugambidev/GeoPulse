@@ -29,7 +29,7 @@ The account, sign-up, social sharing, and export dialogs are visual placeholders
 Copy `.env.example` to `.env` in the project root, then add your values:
 
 ```env
-MAPBOX_TOKEN=pk_your_mapbox_public_token
+MAPBOX_TOKEN=pk.your_mapbox_public_token
 OPENWEATHER_KEY=your_openweather_key
 ```
 
@@ -50,6 +50,16 @@ go test ./...
 go vet ./...
 ```
 
+## Deploy on Vercel
+
+1. In Vercel, choose **Add New > Project** and import this repository. `vercel.json` selects the Go preset.
+2. Add `MAPBOX_TOKEN` and `OPENWEATHER_KEY` under **Environment Variables**, then deploy.
+3. In your Mapbox account, restrict the token to the address Vercel gives you.
+
+After changing a variable, redeploy for it to take effect.
+
+GitHub Pages can't run GeoPulse, because it serves files only and the map needs the Go server.
+
 ## Deploy on Render
 
 `render.yaml` defines a Go web service. Configure `MAPBOX_TOKEN` and `OPENWEATHER_KEY` as Render secret environment variables before deploying. The server reads Render's `PORT` automatically.
@@ -61,6 +71,7 @@ main.go       Go server, public map configuration, and protected weather proxy
 script.js     Map interactions and browser UI
 index.html    Application markup
 styles.css    Application styles
+vercel.json   Vercel settings
 render.yaml   Render Blueprint
 ```
 
