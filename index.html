@@ -1,189 +1,120 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GeoPulse</title>
-    <link rel="stylesheet" href="styles.css">
-    <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABgAAH6AAAAAQAAAAgAAAAAy+3JAAAAAklEQVR42mNgGAWjYBSMAgD8AADIWjWJAAAAAElFTkSuQmCC">
-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
-    <script src='https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js'></script>
-    <link href='https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css' rel='stylesheet' />
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+    <meta name="description" content="Find places, check coordinates and weather, plan routes and measure distances on one map.">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23142033'/%3E%3Cpath d='M16 5a8 8 0 0 0-8 8c0 6 8 14 8 14s8-8 8-14a8 8 0 0 0-8-8z' fill='%23ffd54a'/%3E%3Ccircle cx='16' cy='13' r='3' fill='%23142033'/%3E%3C/svg%3E">
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
+    <link href="styles.css" rel="stylesheet">
+    <script defer src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+    <script defer src="script.js"></script>
 </head>
 <body>
     <header>
-        <div id="search-container">
-            <input type="text" id="location-input" placeholder="Explore a location..." aria-label="Location search">
-            <button id="search-button" title="Search location"><i class="fas fa-search"></i></button>
-            <button id="voice-button" title="Use voice command"><i class="fas fa-microphone"></i></button>
-            <button id="help-button" title="Show help"><i class="fas fa-question"></i></button>
-        </div>
         <h1>GeoPulse</h1>
-        <div class="right-controls">
-            <button id="mode-toggle" title="Toggle night mode"><i class="fas fa-moon"></i></button>
+        <form id="search-form" role="search">
+            <input type="search" id="location-input" placeholder="Search for a place" aria-label="Search for a place" required>
+            <button type="button" id="voice-button" class="icon" aria-label="Search by voice" hidden><i class="fas fa-microphone" aria-hidden="true"></i></button>
+            <button type="submit" class="icon" aria-label="Search"><i class="fas fa-search" aria-hidden="true"></i></button>
+        </form>
+        <div id="settings">
+            <button type="button" id="unit-btn" class="icon"></button>
+            <button type="button" id="mode-toggle" class="icon" aria-label="Switch between light and dark"><i class="fas" aria-hidden="true"></i></button>
         </div>
     </header>
 
     <main>
-        <div id="map-container">
-            <div id="map"></div>
-            <div id="map-controls">
-                <button id="unit-btn" title="Toggle units">KM</button>
-                <button id="center-btn" title="Center on your location"><i class="fas fa-location-arrow"></i></button>
-                <div id="tilt-controls">
-                    <button id="tilt-up" title="Increase tilt"><i class="fas fa-angle-up"></i></button>
-                    <button id="tilt-down" title="Decrease tilt"><i class="fas fa-angle-down"></i></button>
+        <section id="panel" aria-label="Tools">
+            <div id="tabs" role="tablist">
+                <button type="button" role="tab" id="tab-place" aria-controls="place" aria-selected="true">Place</button>
+                <button type="button" role="tab" id="tab-directions" aria-controls="directions" aria-selected="false">Directions</button>
+                <button type="button" role="tab" id="tab-measure" aria-controls="measure" aria-selected="false">Measure</button>
+                <button type="button" role="tab" id="tab-saved" aria-controls="saved" aria-selected="false">Saved</button>
+            </div>
+
+            <div id="place" role="tabpanel" aria-labelledby="tab-place">
+                <p id="place-empty" class="hint">Search for a place, or click anywhere on the map to see its details.</p>
+                <div id="place-details" hidden>
+                    <h2 id="place-name"></h2>
+                    <dl>
+                        <div><dt>Weather</dt><dd id="weather"></dd></div>
+                        <div><dt>Elevation</dt><dd id="elevation"></dd></div>
+                        <div><dt>Time zone</dt><dd id="timezone"></dd></div>
+                        <div><dt>Coordinates</dt><dd id="coordinates"></dd></div>
+                    </dl>
+                    <div class="actions">
+                        <button type="button" id="directions-here" class="primary">Directions</button>
+                        <button type="button" id="save-location">Save</button>
+                        <button type="button" id="share-location" aria-expanded="false" aria-controls="share">Share</button>
+                    </div>
+                    <div id="share" hidden>
+                        <input type="text" id="share-url" aria-label="Link to this place" readonly>
+                        <div class="actions">
+                            <button type="button" id="copy-link">Copy link</button>
+                            <button type="button" data-share="whatsapp">WhatsApp</button>
+                            <button type="button" data-share="x">X</button>
+                            <button type="button" data-share="facebook">Facebook</button>
+                        </div>
+                    </div>
                 </div>
             </div>
-            <div id="loading-overlay">
-                <div class="loader"></div>
-                <p>Loading map data...</p>
-            </div>
-        </div>
 
-        <div id="tools-container">
-            <div class="tool-card" id="coordinates">
-                <h2><i class="fas fa-map-marker-alt"></i> Coordinates</h2>
-                <p id="latitude">Latitude: Click map</p>
-                <p id="longitude">Longitude: Click map</p>
-                <p id="elevation">Elevation: -</p>
-            </div>
-
-            <div class="tool-card" id="distance">
-                <h2><i class="fas fa-ruler"></i> Distance Calculator</h2>
-                <form id="distance-form">
-                    <div class="input-group">
-                        <label for="point1-lat">Lat 1:</label>
-                        <input type="number" step="any" id="point1-lat" required>
-                    </div>
-                    <div class="input-group">
-                        <label for="point1-lng">Lng 1:</label>
-                        <input type="number" step="any" id="point1-lng" required>
-                    </div>
-                    <div class="input-group">
-                        <label for="point2-lat">Lat 2:</label>
-                        <input type="number" step="any" id="point2-lat" required>
-                    </div>
-                    <div class="input-group">
-                        <label for="point2-lng">Lng 2:</label>
-                        <input type="number" step="any" id="point2-lng" required>
-                    </div>
-                    <div class="button-row">
-                        <button type="submit">Calculate</button>
-                        <button type="button" id="use-map-points">Use Map Points</button>
-                    </div>
+            <div id="directions" role="tabpanel" aria-labelledby="tab-directions" hidden>
+                <form id="route-form">
+                    <label>From <input type="text" id="route-start" placeholder="Town or address" required></label>
+                    <label>To <input type="text" id="route-end" placeholder="Town or address" required></label>
+                    <fieldset>
+                        <legend>Travel by</legend>
+                        <label><input type="radio" name="route-type" value="driving" checked><span>Car</span></label>
+                        <label><input type="radio" name="route-type" value="walking"><span>Foot</span></label>
+                        <label><input type="radio" name="route-type" value="cycling"><span>Bike</span></label>
+                    </fieldset>
+                    <button type="submit" class="primary">Show route</button>
                 </form>
-                <p id="distance-value">Distance: -</p>
+                <p id="route-result" class="result" role="status"></p>
+                <button type="button" id="clear-route" hidden>Clear</button>
             </div>
 
-            <div class="tool-card" id="insights">
-                <h2><i class="fas fa-info-circle"></i> Location Insights</h2>
-                <p id="insight-location">Location: Click map</p>
-                <p id="insight-weather">Weather: -</p>
-                <p id="insight-timezone">Timezone: -</p>
-                <div class="insights-actions">
-                    <button id="save-location" title="Save this location"><i class="fas fa-bookmark"></i> Save</button>
-                    <button id="share-location" title="Share location"><i class="fas fa-share-alt"></i> Share</button>
-                </div>
+            <div id="measure" role="tabpanel" aria-labelledby="tab-measure" hidden>
+                <p id="measure-hint" class="hint"></p>
+                <p id="measure-result" class="result" role="status"></p>
+                <details>
+                    <summary>Enter coordinates instead</summary>
+                    <form id="distance-form">
+                        <label>First point <input type="text" id="point-1" placeholder="-1.2864, 36.8172" required></label>
+                        <label>Second point <input type="text" id="point-2" placeholder="-0.3031, 36.0800" required></label>
+                        <button type="submit" class="primary">Measure</button>
+                    </form>
+                </details>
+                <button type="button" id="clear-measure" hidden>Clear</button>
             </div>
 
-            <div class="tool-card" id="route-planner">
-                <h2><i class="fas fa-route"></i> Route Planner</h2>
-                <div class="input-group">
-                    <label for="route-start">Start:</label>
-                    <input type="text" id="route-start" placeholder="Enter start location">
-                </div>
-                <div class="input-group">
-                    <label for="route-end">Destination:</label>
-                    <input type="text" id="route-end" placeholder="Enter destination">
-                </div>
-                <div class="route-type-selector">
-                    <button class="route-type active" data-type="driving"><i class="fas fa-car"></i></button>
-                    <button class="route-type" data-type="walking"><i class="fas fa-walking"></i></button>
-                    <button class="route-type" data-type="cycling"><i class="fas fa-bicycle"></i></button>
-                </div>
-                <button id="calculate-route">Get Directions</button>
-                <div id="route-details" class="hidden">
-                    <p id="route-distance">Distance: -</p>
-                    <p id="route-duration">Duration: -</p>
-                </div>
-            </div>
-
-            <div class="tool-card" id="saved-locations">
-                <h2><i class="fas fa-bookmark"></i> Saved Locations</h2>
+            <div id="saved" role="tabpanel" aria-labelledby="tab-saved" hidden>
+                <p id="saved-empty" class="hint">Places you save appear here. They stay in this browser.</p>
                 <ul id="saved-list"></ul>
-                <div class="export-options">
-                    <button id="export-locations" title="Export saved locations"><i class="fas fa-file-export"></i> Export</button>
+                <div id="export" class="actions" hidden>
+                    <span>Export as</span>
+                    <button type="button" data-export="kml" title="For Google Earth and QGIS">KML</button>
+                    <button type="button" data-export="csv">CSV</button>
+                    <button type="button" data-export="json">JSON</button>
                 </div>
             </div>
-        </div>
+        </section>
+
+        <section id="map-area" aria-label="Map">
+            <div id="map"></div>
+            <div id="map-buttons">
+                <button type="button" id="center-btn" class="icon" aria-label="Show my location"><i class="fas fa-location-arrow" aria-hidden="true"></i></button>
+                <button type="button" id="tilt-btn" class="icon" aria-label="Tilt the map" aria-pressed="false">3D</button>
+            </div>
+            <p id="map-message" role="status">Loading map...</p>
+        </section>
     </main>
 
-    <div id="help-modal" class="modal">
-        <div class="modal-content">
-            <span class="close"><i class="fas fa-times"></i></span>
-            <h2>Welcome to GeoPulse</h2>
-            <p>Search or click to explore locations, measure distances, and discover insights. Save your favorite spots!</p>
-            <div class="feature-list">
-                <div class="feature">
-                    <i class="fas fa-search"></i>
-                    <span>Search any location worldwide</span>
-                </div>
-                <div class="feature">
-                    <i class="fas fa-map-marker-alt"></i>
-                    <span>Get precise coordinates and elevation data</span>
-                </div>
-                <div class="feature">
-                    <i class="fas fa-ruler"></i>
-                    <span>Calculate distances between points</span>
-                </div>
-                <div class="feature">
-                    <i class="fas fa-route"></i>
-                    <span>Plan routes and get directions</span>
-                </div>
-                <div class="feature">
-                    <i class="fas fa-cloud-sun"></i>
-                    <span>View weather and timezone information</span>
-                </div>
-                <div class="feature">
-                    <i class="fas fa-bookmark"></i>
-                    <span>Save and export your favorite places</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div id="share-modal" class="modal">
-        <div class="modal-content">
-            <span class="close"><i class="fas fa-times"></i></span>
-            <h2>Share Location</h2>
-            <p>Anyone with this link sees the map at this place:</p>
-            <input type="text" id="share-url" aria-label="Link to this location" readonly>
-            <div class="share-buttons">
-                <button id="copy-link"><i class="fas fa-copy"></i> Copy Link</button>
-                <button data-share="whatsapp"><i class="fab fa-whatsapp"></i> WhatsApp</button>
-                <button data-share="x">X</button>
-                <button data-share="facebook"><i class="fab fa-facebook"></i> Facebook</button>
-            </div>
-        </div>
-    </div>
-
-    <div id="export-modal" class="modal">
-        <div class="modal-content">
-            <span class="close"><i class="fas fa-times"></i></span>
-            <h2>Export Locations</h2>
-            <p>Download your saved locations. KML opens in Google Earth and QGIS.</p>
-            <div class="export-buttons">
-                <button data-export="json"><i class="fas fa-file-code"></i> JSON</button>
-                <button data-export="csv"><i class="fas fa-file-csv"></i> CSV</button>
-                <button data-export="kml"><i class="fas fa-file-alt"></i> KML</button>
-            </div>
-        </div>
-    </div>
-
-    <div id="notification-container"></div>
-
-    <script defer src="script.js"></script>
+    <div id="notifications" role="status"></div>
 </body>
 </html>

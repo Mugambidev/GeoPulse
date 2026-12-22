@@ -2,16 +2,16 @@
 
 GeoPulse is a browser-based map explorer for searching places, inspecting coordinates and local weather, measuring distances, and planning routes. The user interface is vanilla JavaScript; a small Go server serves the app and keeps the OpenWeather API key off the client.
 
-## What works today
+## What it does
 
-- Search for places with Mapbox Geocoding
-- Click the map to view coordinates, a reverse-geocoded place name, weather, time zone, and elevation when the relevant provider data is available
-- Center the map on the browser's current location (with permission)
-- Calculate distance from entered coordinates or by selecting two map points
-- Request driving, walking, or cycling routes from Mapbox Directions
-- Switch between light and dark map styles, adjust pitch, and switch kilometres/miles for new measurements
-- Save locations in the current browser with `localStorage`, and export them as JSON, CSV or KML (for Google Earth and QGIS)
-- Share a link that opens the map at a chosen place
+The map fills the screen, and the panel beside it shows one tool at a time:
+
+- **Place:** search, speak or click the map to see a place's name, weather, elevation, time zone and coordinates. Share it as a link.
+- **Directions:** plan a route by car, on foot or by bike.
+- **Measure:** click two points, or enter coordinates, for the straight-line distance.
+- **Saved:** keep places in this browser and export them as KML (for Google Earth and QGIS), CSV or JSON.
+
+You can also show your own location, tilt the map, and switch between light and dark or kilometres and miles.
 
 ## Not implemented yet
 
