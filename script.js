@@ -4,6 +4,8 @@ let savedLocations = [];
 let measurePoints = [];
 let isMeasuring = false;
 let darkMode = true;
+let currentLocation = null; // The place shown in the panels: { lat, lng, name }
+let marker;
 
 // These will be populated by the Go backend
 let MAPBOX_ACCESS_TOKEN = '';
@@ -92,9 +94,7 @@ function setupMapEvents() {
     map.on('click', (e) => {
         const latitude = e.lngLat.lat;
         const longitude = e.lngLat.lng;
-        displayCoordinates(latitude, longitude);
-        fetchLocationInsights(latitude, longitude);
-        fetchElevation(latitude, longitude);
+        selectLocation(latitude, longitude);
         
         if (isMeasuring && measurePoints.length < 2) {
             measurePoints.push([latitude, longitude]);
@@ -132,9 +132,25 @@ function setupEventListeners() {
 
     document.getElementById("voice-button").addEventListener("click", startVoiceRecognition);
     setupModal("help-button", "help-modal");
-    setupModal("share-location", "share-modal");
-    setupModal("user-account", "login-modal");
-    setupModal("export-locations", "export-modal");
+    setupModal("share-location", "share-modal", () => {
+        if (!currentLocation) {
+            showNotification("Choose a place on the map first.", "warning");
+            return false;
+        }
+        document.getElementById("share-url").value = shareLink();
+        return true;
+    });
+    setupModal("export-locations", "export-modal", () => {
+        if (!savedLocations.length) showNotification("Save a location first, then export it.", "warning");
+        return savedLocations.length > 0;
+    });
+    document.getElementById("copy-link").addEventListener("click", copyShareLink);
+    document.querySelectorAll("[data-share]").forEach((button) => {
+        button.addEventListener("click", () => shareTo(button.dataset.share));
+    });
+    document.querySelectorAll("[data-export]").forEach((button) => {
+        button.addEventListener("click", () => exportLocations(button.dataset.export));
+    });
 
     document.getElementById("unit-btn").addEventListener("click", () => {
         useKilometers = !useKilometers;
@@ -185,24 +201,33 @@ function setupEventListeners() {
     
     // Save location
     document.getElementById("save-location").addEventListener("click", () => {
-        const latText = document.getElementById("latitude").textContent.split(": ")[1];
-        const lngText = document.getElementById("longitude").textContent.split(": ")[1];
-        const name = document.getElementById("insight-location").textContent.split(": ")[1];
-        
-        const lat = parseFloat(latText);
-        const lng = parseFloat(lngText);
-        
-        if (isNaN(lat) || isNaN(lng)) {
+        if (!currentLocation) {
             showNotification("No location selected to save", "warning");
             return;
         }
-        saveLocation(lat, lng, name);
+        saveLocation(currentLocation.lat, currentLocation.lng, currentLocation.name);
     });
 }
 
 /**
  * 3. CORE API FUNCTIONS (Now using variables from Go)
  */
+
+/** Marks a place on the map and fills the panels with its details. */
+function selectLocation(lat, lng) {
+    // Clicks on a zoomed-out map can fall outside -180 to 180
+    if (Math.abs(lng) > 180) lng = ((lng + 180) % 360 + 360) % 360 - 180;
+    lat = Number(lat.toFixed(6));
+    lng = Number(lng.toFixed(6));
+    currentLocation = { lat, lng, name: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
+    if (map) {
+        marker ??= new mapboxgl.Marker({ color: "#e53e3e" });
+        marker.setLngLat([lng, lat]).addTo(map);
+    }
+    displayCoordinates(lat, lng);
+    fetchLocationInsights(currentLocation);
+    fetchElevation(currentLocation);
+}
 
 function searchLocation(location) {
     if (!MAPBOX_ACCESS_TOKEN) {
@@ -220,9 +245,7 @@ function searchLocation(location) {
             if (data.features && data.features.length > 0) {
                 const [longitude, latitude] = data.features[0].geometry.coordinates;
                 map.flyTo({ center: [longitude, latitude], zoom: 12, pitch: 45, essential: true });
-                displayCoordinates(latitude, longitude);
-                fetchLocationInsights(latitude, longitude);
-                fetchElevation(latitude, longitude);
+                selectLocation(latitude, longitude);
             } else {
                 showNotification("Location not found!", "warning");
             }
@@ -233,13 +256,22 @@ function searchLocation(location) {
         });
 }
 
-function fetchLocationInsights(lat, lng) {
+// Slow replies are ignored if another place has been chosen since
+function fetchLocationInsights(place) {
+    const { lat, lng } = place;
+    const isCurrent = () => place === currentLocation;
+
     // Reverse Geocoding
+    document.getElementById("insight-location").textContent = "Location: Loading...";
     fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}`)
         .then(response => response.json())
         .then(data => {
-            const locationName = data.features[0]?.place_name || "Unknown Location";
-            document.getElementById("insight-location").textContent = `Location: ${locationName}`;
+            const name = data.features[0]?.place_name;
+            if (name) place.name = name;
+            if (isCurrent()) document.getElementById("insight-location").textContent = `Location: ${name || "Unknown Location"}`;
+        })
+        .catch(() => {
+            if (isCurrent()) document.getElementById("insight-location").textContent = "Location: Unavailable";
         });
 
     // The server keeps the OpenWeather key private and proxies this request.
@@ -249,28 +281,36 @@ function fetchLocationInsights(lat, lng) {
             return response.json();
         })
         .then(data => {
-            const temp = data.main.temp;
-            const desc = data.weather[0].description;
-            document.getElementById("insight-weather").textContent = `Weather: ${temp}°C, ${desc}`;
+            if (!isCurrent()) return;
+            document.getElementById("insight-weather").textContent = `Weather: ${data.main.temp}°C, ${data.weather[0].description}`;
+            document.getElementById("insight-timezone").textContent = `Timezone: ${formatTimezone(data.timezone)}`;
         })
         .catch(() => {
+            if (!isCurrent()) return;
             document.getElementById("insight-weather").textContent = "Weather: Unavailable";
+            document.getElementById("insight-timezone").textContent = "Timezone: Unavailable";
         });
 }
 
-function fetchElevation(lat, lng) {
-    fetch(`https://api.mapbox.com/v4/mapbox.mapbox-terrain-v2/tilequery/${lng},${lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}`)
+/** Turns an offset in seconds into text such as "UTC+3" or "UTC-3:30". */
+function formatTimezone(seconds) {
+    const total = Math.round(Math.abs(seconds) / 60);
+    const minutes = total % 60;
+    return `UTC${seconds < 0 ? "-" : "+"}${Math.floor(total / 60)}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`;
+}
+
+function fetchElevation(place) {
+    const show = (text) => {
+        if (place === currentLocation) document.getElementById("elevation").textContent = `Elevation: ${text}`;
+    };
+    fetch(`https://api.mapbox.com/v4/mapbox.mapbox-terrain-v2/tilequery/${place.lng},${place.lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}`)
         .then(response => response.json())
         .then(data => {
-            let elevation = data.features?.find(f => f.properties.ele)?.properties.ele;
-            if (elevation !== undefined) {
-                const unit = useKilometers ? "m" : "ft";
-                const value = useKilometers ? elevation : (elevation * 3.28084);
-                document.getElementById("elevation").textContent = `Elevation: ${value.toFixed(1)} ${unit}`;
-            } else {
-                document.getElementById("elevation").textContent = "Elevation: Not available";
-            }
-        });
+            const elevation = data.features?.find(f => f.properties.ele !== undefined)?.properties.ele;
+            if (elevation === undefined) show("Not available");
+            else show(useKilometers ? `${elevation.toFixed(1)} m` : `${(elevation * 3.28084).toFixed(1)} ft`);
+        })
+        .catch(() => show("Not available"));
 }
 
 /**
@@ -317,22 +357,23 @@ function centerOnUserLocation() {
         (position) => {
             const { latitude, longitude } = position.coords;
             map?.flyTo({ center: [longitude, latitude], zoom: 12, essential: true });
-            displayCoordinates(latitude, longitude);
-            fetchLocationInsights(latitude, longitude);
-            fetchElevation(latitude, longitude);
+            selectLocation(latitude, longitude);
         },
         () => showNotification("Could not access your location.", "warning"),
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
 }
 
-function setupModal(buttonId, modalId) {
+/** beforeOpen can return false to keep the window closed. */
+function setupModal(buttonId, modalId, beforeOpen = () => true) {
     const button = document.getElementById(buttonId);
     const modal = document.getElementById(modalId);
     if (!button || !modal) return;
     
     const close = modal.querySelector(".close");
-    button.addEventListener("click", () => modal.style.display = "block");
+    button.addEventListener("click", () => {
+        if (beforeOpen()) modal.style.display = "block";
+    });
     close.addEventListener("click", () => modal.style.display = "none");
     window.addEventListener("click", (e) => { if (e.target === modal) modal.style.display = "none"; });
 }
@@ -374,13 +415,95 @@ function loadSavedLocations() {
     }
 }
 
+/** Opens the place from a shared link such as /?lat=-1.28&lng=36.81. */
 function checkUrlForLocation() {
     const params = new URLSearchParams(window.location.search);
-    const lat = params.get('lat');
-    const lng = params.get('lng');
-    if (lat && lng && map) {
-        map.flyTo({ center: [parseFloat(lng), parseFloat(lat)], zoom: 12 });
+    if (!params.get('lat') || !params.get('lng')) return;
+
+    const lat = Number(params.get('lat'));
+    const lng = Number(params.get('lng'));
+    if (!areValidCoordinates(lat, lng)) {
+        showNotification("This link has an invalid location.", "warning");
+        return;
     }
+    map.jumpTo({ center: [lng, lat], zoom: 12 });
+    selectLocation(lat, lng);
+}
+
+/**
+ * SHARING & EXPORT
+ */
+
+function shareLink() {
+    const { lat, lng } = currentLocation;
+    return `${window.location.origin}${window.location.pathname}?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}`;
+}
+
+async function copyShareLink() {
+    const input = document.getElementById("share-url");
+    try {
+        await navigator.clipboard.writeText(input.value);
+        showNotification("Link copied.", "success");
+    } catch {
+        input.select();
+        showNotification("Press Ctrl+C or Cmd+C to copy the link.", "info");
+    }
+}
+
+function shareTo(service) {
+    const link = encodeURIComponent(shareLink());
+    const text = encodeURIComponent(`${currentLocation.name} on GeoPulse`);
+    const addresses = {
+        whatsapp: `https://wa.me/?text=${text}%20${link}`,
+        x: `https://x.com/intent/tweet?text=${text}&url=${link}`,
+        facebook: `https://www.facebook.com/sharer/sharer.php?u=${link}`,
+    };
+    window.open(addresses[service], "_blank", "noopener");
+}
+
+const EXPORTERS = {
+    json: {
+        type: "application/json",
+        write: (places) => JSON.stringify(places, null, 2),
+    },
+    csv: {
+        type: "text/csv",
+        write: (places) => {
+            // A leading quote stops spreadsheets from running a name as a formula
+            const quote = (text) => `"${text.replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+            const rows = places.map(({ name, lat, lng }) => `${quote(name)},${lat},${lng}`);
+            // The first character tells Excel that the file is UTF-8
+            return `\uFEFF${["name,latitude,longitude", ...rows].join("\r\n")}\r\n`;
+        },
+    },
+    kml: {
+        type: "application/vnd.google-earth.kml+xml",
+        write: (places) => {
+            const escapes = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+            const escape = (text) => text.replace(/[&<>]/g, (character) => escapes[character]);
+            const marks = places.map(({ name, lat, lng }) =>
+                `    <Placemark><name>${escape(name)}</name><Point><coordinates>${lng},${lat}</coordinates></Point></Placemark>`);
+            return [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<kml xmlns="http://www.opengis.net/kml/2.2">',
+                '  <Document>',
+                '    <name>GeoPulse locations</name>',
+                ...marks,
+                '  </Document>',
+                '</kml>',
+            ].join("\n");
+        },
+    },
+};
+
+function exportLocations(format) {
+    const { type, write } = EXPORTERS[format];
+    const places = savedLocations.map(({ name, lat, lng }) => ({ name: String(name ?? ""), lat, lng }));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([write(places)], { type }));
+    link.download = `geopulse-locations.${format}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 /**

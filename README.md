@@ -5,16 +5,17 @@ GeoPulse is a browser-based map explorer for searching places, inspecting coordi
 ## What works today
 
 - Search for places with Mapbox Geocoding
-- Click the map to view coordinates, a reverse-geocoded place name, weather, and elevation when the relevant provider data is available
+- Click the map to view coordinates, a reverse-geocoded place name, weather, time zone, and elevation when the relevant provider data is available
 - Center the map on the browser's current location (with permission)
 - Calculate distance from entered coordinates or by selecting two map points
 - Request driving, walking, or cycling routes from Mapbox Directions
 - Switch between light and dark map styles, adjust pitch, and switch kilometres/miles for new measurements
-- Save locations in the current browser with `localStorage`
+- Save locations in the current browser with `localStorage`, and export them as JSON, CSV or KML (for Google Earth and QGIS)
+- Share a link that opens the map at a chosen place
 
 ## Not implemented yet
 
-The account, sign-up, social sharing, and export dialogs are visual placeholders only. Saved locations are local to one browser; there is no account or cloud sync. Area measurement and offline support are also not implemented.
+Saved locations stay in one browser; there are no accounts or cloud sync. Area measurement and offline support are also not implemented.
 
 ## Run locally
 

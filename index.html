@@ -21,7 +21,6 @@
         </div>
         <h1>GeoPulse</h1>
         <div class="right-controls">
-            <button id="user-account" title="User account"><i class="fas fa-user"></i></button>
             <button id="mode-toggle" title="Toggle night mode"><i class="fas fa-moon"></i></button>
         </div>
     </header>
@@ -159,52 +158,13 @@
         <div class="modal-content">
             <span class="close"><i class="fas fa-times"></i></span>
             <h2>Share Location</h2>
-            <p>Share this location with others:</p>
-            <input type="text" id="share-url" readonly>
+            <p>Anyone with this link sees the map at this place:</p>
+            <input type="text" id="share-url" aria-label="Link to this location" readonly>
             <div class="share-buttons">
                 <button id="copy-link"><i class="fas fa-copy"></i> Copy Link</button>
-                <button id="share-twitter"><i class="fab fa-twitter"></i> Twitter</button>
-                <button id="share-facebook"><i class="fab fa-facebook"></i> Facebook</button>
-            </div>
-        </div>
-    </div>
-
-    <div id="login-modal" class="modal">
-        <div class="modal-content">
-            <span class="close"><i class="fas fa-times"></i></span>
-            <h2>User Account</h2>
-            <div id="login-form">
-                <div class="input-group">
-                    <label for="username">Email:</label>
-                    <input type="email" id="username" placeholder="your.email@example.com">
-                </div>
-                <div class="input-group">
-                    <label for="password">Password:</label>
-                    <input type="password" id="password" placeholder="********">
-                </div>
-                <button id="login-button">Log In</button>
-                <p class="form-footer">Don't have an account? <a href="#" id="signup-link">Sign Up</a></p>
-            </div>
-            <div id="signup-form" class="hidden">
-                <div class="input-group">
-                    <label for="new-email">Email:</label>
-                    <input type="email" id="new-email" placeholder="your.email@example.com">
-                </div>
-                <div class="input-group">
-                    <label for="new-password">Password:</label>
-                    <input type="password" id="new-password" placeholder="********">
-                </div>
-                <div class="input-group">
-                    <label for="confirm-password">Confirm Password:</label>
-                    <input type="password" id="confirm-password" placeholder="********">
-                </div>
-                <button id="signup-button">Sign Up</button>
-                <p class="form-footer">Already have an account? <a href="#" id="login-link">Log In</a></p>
-            </div>
-            <div id="user-profile" class="hidden">
-                <h3 id="user-email">user@example.com</h3>
-                <p>Your saved locations will sync across devices.</p>
-                <button id="logout-button">Log Out</button>
+                <button data-share="whatsapp"><i class="fab fa-whatsapp"></i> WhatsApp</button>
+                <button data-share="x">X</button>
+                <button data-share="facebook"><i class="fab fa-facebook"></i> Facebook</button>
             </div>
         </div>
     </div>
@@ -213,11 +173,11 @@
         <div class="modal-content">
             <span class="close"><i class="fas fa-times"></i></span>
             <h2>Export Locations</h2>
-            <p>Export your saved locations in one of these formats:</p>
+            <p>Download your saved locations. KML opens in Google Earth and QGIS.</p>
             <div class="export-buttons">
-                <button id="export-json"><i class="fas fa-file-code"></i> JSON</button>
-                <button id="export-csv"><i class="fas fa-file-csv"></i> CSV</button>
-                <button id="export-kml"><i class="fas fa-file-alt"></i> KML</button>
+                <button data-export="json"><i class="fas fa-file-code"></i> JSON</button>
+                <button data-export="csv"><i class="fas fa-file-csv"></i> CSV</button>
+                <button data-export="kml"><i class="fas fa-file-alt"></i> KML</button>
             </div>
         </div>
     </div>
