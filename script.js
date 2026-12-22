@@ -1,295 +1,356 @@
 let map;
-let useKilometers = true;
-let savedLocations = [];
-let measurePoints = [];
-let isMeasuring = false;
+let mapboxToken = "";
+let styleReady = false;
 let darkMode = true;
-let currentLocation = null; // The place shown in the panels: { lat, lng, name }
-let marker;
+let useKilometers = true;
+let place = null; // The place shown in the Place tab: { lat, lng, name, elevation }
+let placeMarker;
+let route = null; // The latest route: { distance, duration } in metres and seconds
+let measurePoints = []; // Up to two { lat, lng }
+let measureMarkers = [];
+let savedLocations = [];
+const lines = {}; // Lines drawn on the map by id, kept so they survive a style change
 
-// These will be populated by the Go backend
-let MAPBOX_ACCESS_TOKEN = '';
+const $ = (id) => document.getElementById(id);
 
 /**
- * 1. INITIALIZATION & CONFIG
+ * START
  */
+
+document.addEventListener("DOMContentLoaded", () => {
+    savedLocations = readSavedLocations();
+    showSavedLocations();
+    showMeasurement();
+    showUnits();
+    showTheme();
+    setupEventListeners();
+    loadConfig();
+});
 
 async function loadConfig() {
     try {
-        const response = await fetch('/api/config');
+        const response = await fetch("/api/config");
         if (!response.ok) {
             // 503 comes from the Go server; anything else means the server isn't there
-            showMapError(response.status === 503
+            showMapMessage(response.status === 503
                 ? "The map needs a Mapbox token. Set MAPBOX_TOKEN on the server and restart it."
                 : "The map can't load here because the GeoPulse server isn't running.");
             return;
         }
-
-        const config = await response.json();
-        
-        MAPBOX_ACCESS_TOKEN = config.mapbox_token;
-        
+        mapboxToken = (await response.json()).mapbox_token;
         initMap();
-    } catch (err) {
-        console.error("Could not load config from Go backend:", err);
-        showMapError("The map could not be loaded. Check your connection and refresh the page.");
+    } catch (error) {
+        console.error("Could not start the map:", error);
+        showMapMessage("The map could not be loaded. Check your connection and refresh the page.");
     }
 }
 
-/** Replaces the map with a message that stays until the page is refreshed. */
-function showMapError(message) {
-    const overlay = document.getElementById("loading-overlay");
-    overlay.querySelector(".loader").style.display = "none";
-    overlay.querySelector("p").textContent = message;
-    overlay.setAttribute("role", "alert");
-    overlay.style.display = "flex";
+function showMapMessage(message) {
+    $("map-message").textContent = message;
+    $("map-message").hidden = !message;
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    loadSavedLocations();
-    setupEventListeners();
-    loadConfig(); // The entry point is now loadConfig
-    
-    // Set initial UI state
-    document.getElementById("unit-btn").textContent = useKilometers ? "KM" : "MI";
-    document.querySelector("#mode-toggle i").className = darkMode ? "fas fa-moon" : "fas fa-sun";
-});
+const mapStyle = () => `mapbox://styles/mapbox/${darkMode ? "dark" : "light"}-v10`;
 
 function initMap() {
-    if (!MAPBOX_ACCESS_TOKEN) return;
+    mapboxgl.accessToken = mapboxToken;
+    map = new mapboxgl.Map({ container: "map", style: mapStyle(), center: [36.817223, -1.286389], zoom: 8 });
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "bottom-right");
 
-    mapboxgl.accessToken = MAPBOX_ACCESS_TOKEN;
-    map = new mapboxgl.Map({
-        container: 'map',
-        style: 'mapbox://styles/mapbox/dark-v10',
-        center: [36.817223, -1.286389], // [lng, lat]
-        zoom: 8,
-        pitch: 60,
-        bearing: 0
+    // Changing the style removes added lines, so they are drawn again for each style
+    map.on("style.load", () => {
+        styleReady = true;
+        Object.keys(lines).forEach(showLine);
     });
-
-    const loadingOverlay = document.getElementById("loading-overlay");
-    loadingOverlay.style.display = "flex";
-
-    map.on('load', () => {
-        loadingOverlay.style.display = "none";
-        setupMapEvents();
+    map.once("load", () => showMapMessage(""));
+    map.on("pitchend", () => $("tilt-btn").setAttribute("aria-pressed", map.getPitch() > 0));
+    map.on("click", ({ lngLat }) => {
+        const point = lngLat.wrap();
+        if ($("measure").hidden) selectPlace(point.lat, point.lng);
+        else addMeasurePoint(point);
     });
-
-    map.on('error', ({ error }) => {
+    map.on("error", ({ error }) => {
         console.error("Mapbox error:", error);
         if (error?.status === 401 || error?.status === 403) {
-            showMapError("Mapbox rejected the token. Check that it is valid and allows this website.");
+            showMapMessage("Mapbox rejected the token. Check that it is valid and allows this website.");
         }
     });
-
-    checkUrlForLocation();
+    openSharedPlace();
 }
 
 /**
- * 2. EVENT LISTENERS
+ * CONTROLS
  */
 
-function setupMapEvents() {
-    map.on('click', (e) => {
-        const latitude = e.lngLat.lat;
-        const longitude = e.lngLat.lng;
-        selectLocation(latitude, longitude);
-        
-        if (isMeasuring && measurePoints.length < 2) {
-            measurePoints.push([latitude, longitude]);
-            if (measurePoints.length === 2) {
-                document.getElementById("point1-lat").value = measurePoints[0][0];
-                document.getElementById("point1-lng").value = measurePoints[0][1];
-                document.getElementById("point2-lat").value = measurePoints[1][0];
-                document.getElementById("point2-lng").value = measurePoints[1][1];
-                
-                const distance = calculateDistance(
-                    measurePoints[0][0], measurePoints[0][1],
-                    measurePoints[1][0], measurePoints[1][1]
-                );
-                displayDistance(distance);
-                measurePoints = [];
-                isMeasuring = false;
-                showNotification("Distance calculated from the two selected map points.", "success");
-            }
+const onClick = (id, action) => $(id).addEventListener("click", action);
+
+function onSubmit(id, action) {
+    $(id).addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = event.target.querySelector("[type=submit]");
+        button.disabled = true;
+        try {
+            await action();
+        } catch (error) {
+            notify(error.message);
+        } finally {
+            button.disabled = false;
         }
     });
 }
 
 function setupEventListeners() {
-    document.getElementById("search-button").addEventListener("click", () => {
-        const locationInput = document.getElementById("location-input").value;
-        if (locationInput) searchLocation(locationInput);
-    });
-    
-    document.getElementById("location-input").addEventListener("keypress", (e) => {
-        if (e.key === "Enter") {
-            const locationInput = document.getElementById("location-input").value;
-            if (locationInput) searchLocation(locationInput);
-        }
+    const tabs = [...document.querySelectorAll("[role=tab]")];
+    tabs.forEach((tab, index) => {
+        tab.addEventListener("click", () => openTab(tab.getAttribute("aria-controls")));
+        tab.addEventListener("keydown", ({ key }) => {
+            const step = { ArrowRight: 1, ArrowLeft: -1 }[key];
+            if (!step) return;
+            const next = tabs[(index + step + tabs.length) % tabs.length];
+            next.focus();
+            next.click();
+        });
     });
 
-    document.getElementById("voice-button").addEventListener("click", startVoiceRecognition);
-    setupModal("help-button", "help-modal");
-    setupModal("share-location", "share-modal", () => {
-        if (!currentLocation) {
-            showNotification("Choose a place on the map first.", "warning");
-            return false;
-        }
-        document.getElementById("share-url").value = shareLink();
-        return true;
+    onSubmit("search-form", () => searchPlace($("location-input").value));
+    if ("webkitSpeechRecognition" in window) {
+        $("voice-button").hidden = false;
+        onClick("voice-button", searchByVoice);
+    }
+    onClick("unit-btn", () => {
+        useKilometers = !useKilometers;
+        showUnits();
     });
-    setupModal("export-locations", "export-modal", () => {
-        if (!savedLocations.length) showNotification("Save a location first, then export it.", "warning");
-        return savedLocations.length > 0;
+    onClick("mode-toggle", () => {
+        darkMode = !darkMode;
+        showTheme();
+        if (!map) return;
+        styleReady = false;
+        // Without diff: false, Mapbox may not report when the new style is ready
+        map.setStyle(mapStyle(), { diff: false });
     });
-    document.getElementById("copy-link").addEventListener("click", copyShareLink);
+    onClick("center-btn", showMyLocation);
+    onClick("tilt-btn", () => map?.easeTo({ pitch: map.getPitch() > 0 ? 0 : 60 }));
+
+    onClick("directions-here", () => {
+        $("route-end").value = place.name;
+        $("route-end").dataset.point = `${place.lng},${place.lat}`;
+        openTab("directions");
+        $("route-start").focus();
+    });
+    onClick("save-location", savePlace);
+    onClick("share-location", () => showShare($("share").hidden));
+    onClick("copy-link", copyShareLink);
     document.querySelectorAll("[data-share]").forEach((button) => {
         button.addEventListener("click", () => shareTo(button.dataset.share));
     });
+
+    onSubmit("route-form", findRoute);
+    // Typing replaces a place that was filled in from the map
+    for (const id of ["route-start", "route-end"]) {
+        $(id).addEventListener("input", () => delete $(id).dataset.point);
+    }
+
+    onClick("clear-route", () => {
+        route = null;
+        setLine("route", []);
+        showRouteResult();
+    });
+
+    onSubmit("distance-form", () => {
+        setMeasurePoints([readPoint("point-1"), readPoint("point-2")]);
+        fitMap(measurePoints.map(({ lat, lng }) => [lng, lat]));
+    });
+    onClick("clear-measure", () => setMeasurePoints([]));
+
     document.querySelectorAll("[data-export]").forEach((button) => {
         button.addEventListener("click", () => exportLocations(button.dataset.export));
     });
+}
 
-    document.getElementById("unit-btn").addEventListener("click", () => {
-        useKilometers = !useKilometers;
-        document.getElementById("unit-btn").textContent = useKilometers ? "KM" : "MI";
+function openTab(name) {
+    document.querySelectorAll("[role=tab]").forEach((tab) => {
+        const isOpen = tab.getAttribute("aria-controls") === name;
+        tab.setAttribute("aria-selected", isOpen);
+        $(tab.getAttribute("aria-controls")).hidden = !isOpen;
     });
+    $("map").classList.toggle("measuring", name === "measure");
+}
 
-    document.getElementById("mode-toggle").addEventListener("click", () => {
-        darkMode = !darkMode;
-        document.body.classList.toggle("light-mode");
-        map?.setStyle(darkMode ? 'mapbox://styles/mapbox/dark-v10' : 'mapbox://styles/mapbox/light-v10');
-        document.querySelector("#mode-toggle i").className = darkMode ? "fas fa-moon" : "fas fa-sun";
-    });
+function showTheme() {
+    document.documentElement.dataset.theme = darkMode ? "dark" : "light";
+    document.querySelector("#mode-toggle i").className = darkMode ? "fas fa-sun" : "fas fa-moon";
+}
 
-    document.getElementById("center-btn").addEventListener("click", centerOnUserLocation);
-    document.getElementById("tilt-up").addEventListener("click", () => adjustPitch(10));
-    document.getElementById("tilt-down").addEventListener("click", () => adjustPitch(-10));
-    document.getElementById("calculate-route").addEventListener("click", calculateRoute);
+function showUnits() {
+    $("unit-btn").textContent = useKilometers ? "km" : "mi";
+    $("unit-btn").setAttribute("aria-label", useKilometers ? "Switch to miles" : "Switch to kilometres");
+    showElevation();
+    showRouteResult();
+    showMeasurement();
+}
 
-    document.querySelectorAll(".route-type").forEach((button) => {
-        button.addEventListener("click", () => {
-            document.querySelectorAll(".route-type").forEach((routeButton) => {
-                routeButton.classList.remove("active");
-            });
-            button.classList.add("active");
-        });
-    });
+const formatDistance = (metres) =>
+    useKilometers ? `${(metres / 1000).toFixed(1)} km` : `${(metres / 1609.344).toFixed(1)} mi`;
 
-    document.getElementById("distance-form").addEventListener("submit", (event) => {
-        event.preventDefault();
-        const lat1 = Number(document.getElementById("point1-lat").value);
-        const lng1 = Number(document.getElementById("point1-lng").value);
-        const lat2 = Number(document.getElementById("point2-lat").value);
-        const lng2 = Number(document.getElementById("point2-lng").value);
-
-        if (!areValidCoordinates(lat1, lng1) || !areValidCoordinates(lat2, lng2)) {
-            showNotification("Enter valid latitude and longitude values.", "warning");
-            return;
-        }
-
-        displayDistance(calculateDistance(lat1, lng1, lat2, lng2));
-    });
-
-    document.getElementById("use-map-points").addEventListener("click", () => {
-        measurePoints = [];
-        isMeasuring = true;
-        showNotification("Click two points on the map to calculate their distance.", "info");
-    });
-    
-    // Save location
-    document.getElementById("save-location").addEventListener("click", () => {
-        if (!currentLocation) {
-            showNotification("No location selected to save", "warning");
-            return;
-        }
-        saveLocation(currentLocation.lat, currentLocation.lng, currentLocation.name);
-    });
+function notify(message) {
+    const notice = document.createElement("p");
+    notice.textContent = message;
+    $("notifications").replaceChildren(notice);
+    setTimeout(() => notice.remove(), 5000);
 }
 
 /**
- * 3. CORE API FUNCTIONS (Now using variables from Go)
+ * MAP LINES
  */
 
-/** Marks a place on the map and fills the panels with its details. */
-function selectLocation(lat, lng) {
-    // Clicks on a zoomed-out map can fall outside -180 to 180
-    if (Math.abs(lng) > 180) lng = ((lng + 180) % 360 + 360) % 360 - 180;
-    lat = Number(lat.toFixed(6));
-    lng = Number(lng.toFixed(6));
-    currentLocation = { lat, lng, name: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
-    if (map) {
-        marker ??= new mapboxgl.Marker({ color: "#e53e3e" });
-        marker.setLngLat([lng, lat]).addTo(map);
-    }
-    displayCoordinates(lat, lng);
-    fetchLocationInsights(currentLocation);
-    fetchElevation(currentLocation);
+function setLine(id, coordinates) {
+    lines[id] = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } };
+    showLine(id);
 }
 
-function searchLocation(location) {
-    if (!MAPBOX_ACCESS_TOKEN) {
-        showNotification("Waiting for API connection...", "warning");
+function showLine(id) {
+    if (!map || !styleReady) return;
+    if (map.getSource(id)) {
+        map.getSource(id).setData(lines[id]);
         return;
     }
-
-    const loadingOverlay = document.getElementById("loading-overlay");
-    loadingOverlay.style.display = "flex";
-    
-    fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(location)}.json?access_token=${MAPBOX_ACCESS_TOKEN}`)
-        .then(response => response.json())
-        .then(data => {
-            loadingOverlay.style.display = "none";
-            if (data.features && data.features.length > 0) {
-                const [longitude, latitude] = data.features[0].geometry.coordinates;
-                map.flyTo({ center: [longitude, latitude], zoom: 12, pitch: 45, essential: true });
-                selectLocation(latitude, longitude);
-            } else {
-                showNotification("Location not found!", "warning");
-            }
-        })
-        .catch(error => {
-            loadingOverlay.style.display = "none";
-            showNotification("Search error!", "error");
-        });
+    map.addSource(id, { type: "geojson", data: lines[id] });
+    map.addLayer({
+        id,
+        type: "line",
+        source: id,
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": darkMode ? "#ffd54a" : "#234a9c", "line-width": 5 },
+    });
 }
 
-// Slow replies are ignored if another place has been chosen since
-function fetchLocationInsights(place) {
-    const { lat, lng } = place;
-    const isCurrent = () => place === currentLocation;
+function fitMap(coordinates) {
+    const bounds = new mapboxgl.LngLatBounds(coordinates[0], coordinates[0]);
+    coordinates.forEach((coordinate) => bounds.extend(coordinate));
+    map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
+}
 
-    // Reverse Geocoding
-    document.getElementById("insight-location").textContent = "Location: Loading...";
-    fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}`)
-        .then(response => response.json())
-        .then(data => {
-            const name = data.features[0]?.place_name;
-            if (name) place.name = name;
-            if (isCurrent()) document.getElementById("insight-location").textContent = `Location: ${name || "Unknown Location"}`;
-        })
-        .catch(() => {
-            if (isCurrent()) document.getElementById("insight-location").textContent = "Location: Unavailable";
-        });
+/**
+ * PLACES
+ */
 
-    // The server keeps the OpenWeather key private and proxies this request.
-    fetch(`/api/weather?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`)
-        .then(response => {
-            if (!response.ok) throw new Error("Weather service unavailable");
-            return response.json();
-        })
-        .then(data => {
-            if (!isCurrent()) return;
-            document.getElementById("insight-weather").textContent = `Weather: ${data.main.temp}°C, ${data.weather[0].description}`;
-            document.getElementById("insight-timezone").textContent = `Timezone: ${formatTimezone(data.timezone)}`;
-        })
-        .catch(() => {
-            if (!isCurrent()) return;
-            document.getElementById("insight-weather").textContent = "Weather: Unavailable";
-            document.getElementById("insight-timezone").textContent = "Timezone: Unavailable";
-        });
+async function getJSON(address) {
+    const response = await fetch(address);
+    if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+    return response.json();
+}
+
+const geocode = (query) =>
+    getJSON(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?access_token=${mapboxToken}`);
+
+/** Returns the best match for some text: { name, lng, lat }. */
+async function findPlace(text) {
+    if (!map) throw new Error("The map isn't ready yet.");
+    let result;
+    try {
+        result = await geocode(text);
+    } catch {
+        throw new Error("Search isn't available right now. Try again.");
+    }
+    if (!result.features?.length) throw new Error(`Couldn't find "${text}".`);
+    const [{ place_name: name, geometry: { coordinates: [lng, lat] } }] = result.features;
+    return { name, lng, lat };
+}
+
+async function searchPlace(text) {
+    const { lat, lng, name } = await findPlace(text);
+    showPlace(lat, lng, name);
+}
+
+function searchByVoice() {
+    const recognition = new webkitSpeechRecognition();
+    recognition.lang = "en-US";
+    recognition.onresult = (event) => {
+        $("location-input").value = event.results[0][0].transcript;
+        $("search-form").requestSubmit();
+    };
+    recognition.onerror = () => notify("Couldn't hear that. Try again or type the place.");
+    recognition.start();
+    notify("Listening...");
+}
+
+function showMyLocation() {
+    if (!navigator.geolocation) {
+        notify("This browser can't share your location.");
+        return;
+    }
+    navigator.geolocation.getCurrentPosition(
+        ({ coords }) => showPlace(coords.latitude, coords.longitude),
+        () => notify("Couldn't get your location. Check that this site is allowed to use it."),
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    );
+}
+
+/** Moves the map to a place and shows its details. */
+function showPlace(lat, lng, name) {
+    map?.flyTo({ center: [lng, lat], zoom: 12 });
+    selectPlace(lat, lng, name);
+}
+
+/** Marks a place on the map and fills in the Place tab. */
+function selectPlace(lat, lng, name) {
+    lat = Number(lat.toFixed(6));
+    lng = Number(lng.toFixed(6));
+    const selected = { lat, lng, name: name || `${lat.toFixed(4)}, ${lng.toFixed(4)}`, elevation: undefined };
+    place = selected;
+
+    if (map) {
+        placeMarker ??= new mapboxgl.Marker({ color: "#e53e3e" });
+        placeMarker.setLngLat([lng, lat]).addTo(map);
+    }
+    $("place-empty").hidden = true;
+    $("place-details").hidden = false;
+    $("place-name").textContent = selected.name;
+    $("coordinates").textContent = `${lat}, ${lng}`;
+    for (const id of ["weather", "timezone", "elevation"]) $(id).textContent = "...";
+    showShare(false);
+    openTab("place");
+
+    // Slow replies are ignored if another place has been chosen since
+    const load = async (request, show, fail) => {
+        const data = await request.catch(() => null);
+        if (place !== selected) return;
+        try {
+            show(data);
+        } catch {
+            fail();
+        }
+    };
+    if (!name) {
+        load(geocode(`${lng},${lat}`), (data) => {
+            selected.name = data.features[0].place_name;
+            $("place-name").textContent = selected.name;
+        }, () => {});
+    }
+    load(getJSON(`/api/weather?lat=${lat}&lng=${lng}`), (data) => {
+        $("weather").textContent = `${Math.round(data.main.temp)}°C, ${data.weather[0].description}`;
+        $("timezone").textContent = formatTimezone(data.timezone);
+    }, () => {
+        $("weather").textContent = "Not available";
+        $("timezone").textContent = "Not available";
+    });
+    load(getJSON(`https://api.mapbox.com/v4/mapbox.mapbox-terrain-v2/tilequery/${lng},${lat}.json?layers=contour&limit=50&access_token=${mapboxToken}`), (data) => {
+        // Each contour around the point is returned, and the highest is the closest to its height
+        const heights = data.features.map((feature) => feature.properties.ele);
+        selected.elevation = heights.length ? Math.max(...heights) : null;
+        showElevation();
+    }, () => {
+        selected.elevation = null;
+        showElevation();
+    });
+}
+
+function showElevation() {
+    const elevation = place?.elevation;
+    if (elevation === undefined) return;
+    if (elevation === null) $("elevation").textContent = "Not available";
+    else $("elevation").textContent = useKilometers ? `${elevation} m` : `${Math.round(elevation * 3.28084)} ft`;
 }
 
 /** Turns an offset in seconds into text such as "UTC+3" or "UTC-3:30". */
@@ -299,166 +360,185 @@ function formatTimezone(seconds) {
     return `UTC${seconds < 0 ? "-" : "+"}${Math.floor(total / 60)}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`;
 }
 
-function fetchElevation(place) {
-    const show = (text) => {
-        if (place === currentLocation) document.getElementById("elevation").textContent = `Elevation: ${text}`;
-    };
-    fetch(`https://api.mapbox.com/v4/mapbox.mapbox-terrain-v2/tilequery/${place.lng},${place.lat}.json?access_token=${MAPBOX_ACCESS_TOKEN}`)
-        .then(response => response.json())
-        .then(data => {
-            const elevation = data.features?.find(f => f.properties.ele !== undefined)?.properties.ele;
-            if (elevation === undefined) show("Not available");
-            else show(useKilometers ? `${elevation.toFixed(1)} m` : `${(elevation * 3.28084).toFixed(1)} ft`);
-        })
-        .catch(() => show("Not available"));
-}
+const areValidCoordinates = (lat, lng) =>
+    Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
 
 /**
- * 4. UTILITY FUNCTIONS
+ * SHARING
  */
 
-function displayCoordinates(latitude, longitude) {
-    document.getElementById("latitude").textContent = `Latitude: ${latitude.toFixed(6)}`;
-    document.getElementById("longitude").textContent = `Longitude: ${longitude.toFixed(6)}`;
-}
-
-function calculateDistance(lat1, lon1, lat2, lon2) {
-    const R = useKilometers ? 6371 : 3959; 
-    const dLat = (lat2 - lat1) * Math.PI / 180;
-    const dLon = (lon2 - lon1) * Math.PI / 180;
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-              Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-}
-
-function displayDistance(distance) {
-    const unit = useKilometers ? "km" : "mi";
-    document.getElementById("distance-value").textContent = `Distance: ${distance.toFixed(2)} ${unit}`;
-}
-
-function areValidCoordinates(lat, lng) {
-    return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-}
-
-function adjustPitch(amount) {
-    if (!map) return;
-    map.setPitch(Math.max(0, Math.min(60, map.getPitch() + amount)));
-}
-
-function centerOnUserLocation() {
-    if (!navigator.geolocation) {
-        showNotification("Location services are not supported in this browser.", "warning");
-        return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-        (position) => {
-            const { latitude, longitude } = position.coords;
-            map?.flyTo({ center: [longitude, latitude], zoom: 12, essential: true });
-            selectLocation(latitude, longitude);
-        },
-        () => showNotification("Could not access your location.", "warning"),
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
-    );
-}
-
-/** beforeOpen can return false to keep the window closed. */
-function setupModal(buttonId, modalId, beforeOpen = () => true) {
-    const button = document.getElementById(buttonId);
-    const modal = document.getElementById(modalId);
-    if (!button || !modal) return;
-    
-    const close = modal.querySelector(".close");
-    button.addEventListener("click", () => {
-        if (beforeOpen()) modal.style.display = "block";
-    });
-    close.addEventListener("click", () => modal.style.display = "none");
-    window.addEventListener("click", (e) => { if (e.target === modal) modal.style.display = "none"; });
-}
-
-function showNotification(message, type = "info") {
-    const container = document.getElementById("notification-container");
-    const notification = document.createElement("div");
-    notification.className = `notification ${type}`;
-    notification.textContent = message;
-    container.appendChild(notification);
-    setTimeout(() => notification.remove(), 5000);
-}
-
-function saveLocation(lat, lng, name) {
-    savedLocations.push({ lat, lng, name });
-    localStorage.setItem('geopulseSavedLocations', JSON.stringify(savedLocations));
-    updateSavedLocations();
-    showNotification(`Location "${name}" saved!`, "success");
-}
-
-function updateSavedLocations() {
-    const list = document.getElementById("saved-list");
-    list.innerHTML = "";
-    savedLocations.forEach((loc, index) => {
-        const li = document.createElement("li");
-        li.textContent = `${loc.name} (${loc.lat.toFixed(2)}, ${loc.lng.toFixed(2)})`;
-        li.addEventListener("click", () => {
-            map?.flyTo({ center: [loc.lng, loc.lat], zoom: 12 });
-        });
-        list.appendChild(li);
-    });
-}
-
-function loadSavedLocations() {
-    const stored = localStorage.getItem('geopulseSavedLocations');
-    if (stored) {
-        savedLocations = JSON.parse(stored);
-        updateSavedLocations();
-    }
-}
+const shareLink = () => `${window.location.origin}${window.location.pathname}?lat=${place.lat}&lng=${place.lng}`;
 
 /** Opens the place from a shared link such as /?lat=-1.28&lng=36.81. */
-function checkUrlForLocation() {
+function openSharedPlace() {
     const params = new URLSearchParams(window.location.search);
-    if (!params.get('lat') || !params.get('lng')) return;
-
-    const lat = Number(params.get('lat'));
-    const lng = Number(params.get('lng'));
+    if (!params.get("lat") || !params.get("lng")) return;
+    const lat = Number(params.get("lat"));
+    const lng = Number(params.get("lng"));
     if (!areValidCoordinates(lat, lng)) {
-        showNotification("This link has an invalid location.", "warning");
+        notify("This link has an invalid location.");
         return;
     }
     map.jumpTo({ center: [lng, lat], zoom: 12 });
-    selectLocation(lat, lng);
+    selectPlace(lat, lng);
 }
 
-/**
- * SHARING & EXPORT
- */
-
-function shareLink() {
-    const { lat, lng } = currentLocation;
-    return `${window.location.origin}${window.location.pathname}?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}`;
+function showShare(isOpen) {
+    $("share").hidden = !isOpen;
+    $("share-location").setAttribute("aria-expanded", isOpen);
+    if (isOpen) $("share-url").value = shareLink();
 }
 
 async function copyShareLink() {
-    const input = document.getElementById("share-url");
     try {
-        await navigator.clipboard.writeText(input.value);
-        showNotification("Link copied.", "success");
+        await navigator.clipboard.writeText($("share-url").value);
+        notify("Link copied.");
     } catch {
-        input.select();
-        showNotification("Press Ctrl+C or Cmd+C to copy the link.", "info");
+        $("share-url").select();
+        notify("Press Ctrl+C or Cmd+C to copy the link.");
     }
 }
 
 function shareTo(service) {
     const link = encodeURIComponent(shareLink());
-    const text = encodeURIComponent(`${currentLocation.name} on GeoPulse`);
+    const text = encodeURIComponent(`${place.name} on GeoPulse`);
     const addresses = {
         whatsapp: `https://wa.me/?text=${text}%20${link}`,
         x: `https://x.com/intent/tweet?text=${text}&url=${link}`,
         facebook: `https://www.facebook.com/sharer/sharer.php?u=${link}`,
     };
     window.open(addresses[service], "_blank", "noopener");
+}
+
+/**
+ * DIRECTIONS
+ */
+
+async function findRoute() {
+    const [start, end] = await Promise.all(["route-start", "route-end"].map(async (id) => {
+        if ($(id).dataset.point) return $(id).dataset.point;
+        const { lng, lat } = await findPlace($(id).value);
+        return `${lng},${lat}`;
+    }));
+    const type = document.querySelector("[name=route-type]:checked").value;
+    const data = await getJSON(`https://api.mapbox.com/directions/v5/mapbox/${type}/${start};${end}?overview=full&geometries=geojson&access_token=${mapboxToken}`)
+        .catch(() => ({}));
+    if (!data.routes?.length) throw new Error("No route found between these places.");
+
+    route = data.routes[0];
+    showRouteResult();
+    setLine("route", route.geometry.coordinates);
+    fitMap(route.geometry.coordinates);
+}
+
+function showRouteResult() {
+    $("clear-route").hidden = !route;
+    if (!route) {
+        $("route-result").textContent = "";
+        return;
+    }
+    const minutes = Math.round(route.duration / 60);
+    const hours = Math.floor(minutes / 60);
+    $("route-result").textContent = `${hours ? `${hours} h ` : ""}${minutes % 60} min, ${formatDistance(route.distance)}`;
+}
+
+/**
+ * MEASURING
+ */
+
+function addMeasurePoint({ lat, lng }) {
+    // A third click starts a new measurement
+    setMeasurePoints([...(measurePoints.length === 2 ? [] : measurePoints), { lat, lng }]);
+}
+
+function setMeasurePoints(points) {
+    measurePoints = points;
+    measureMarkers.forEach((marker) => marker.remove());
+    measureMarkers = map ? points.map(({ lat, lng }) => {
+        const element = document.createElement("div");
+        element.className = "dot";
+        return new mapboxgl.Marker({ element }).setLngLat([lng, lat]).addTo(map);
+    }) : [];
+    setLine("measure", points.length === 2 ? points.map(({ lat, lng }) => [lng, lat]) : []);
+    showMeasurement();
+}
+
+function showMeasurement() {
+    const [first, second] = measurePoints;
+    $("measure-hint").textContent = [
+        "Click two points on the map to measure the straight line between them.",
+        "Now click the second point.",
+        "Straight-line distance. Click the map to start again.",
+    ][measurePoints.length];
+    $("measure-result").textContent = second ? formatDistance(calculateDistance(first, second)) : "";
+    $("clear-measure").hidden = !first;
+}
+
+/** Straight-line distance over the Earth's surface in metres (haversine formula). */
+function calculateDistance(from, to) {
+    const radians = (degrees) => degrees * Math.PI / 180;
+    const a = Math.sin(radians(to.lat - from.lat) / 2) ** 2 +
+        Math.cos(radians(from.lat)) * Math.cos(radians(to.lat)) * Math.sin(radians(to.lng - from.lng) / 2) ** 2;
+    return 2 * 6371000 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/** Reads "latitude, longitude" from a field. */
+function readPoint(id) {
+    if (!map) throw new Error("The map isn't ready yet.");
+    const parts = $(id).value.split(/[\s,]+/).filter(Boolean).map(Number);
+    if (parts.length !== 2 || !areValidCoordinates(...parts)) {
+        throw new Error("Write each point as latitude, longitude. For example: -1.2864, 36.8172");
+    }
+    return { lat: parts[0], lng: parts[1] };
+}
+
+/**
+ * SAVED PLACES
+ */
+
+function readSavedLocations() {
+    try {
+        const stored = JSON.parse(localStorage.getItem("geopulseSavedLocations"));
+        return Array.isArray(stored) ? stored.filter(({ lat, lng }) => areValidCoordinates(lat, lng)) : [];
+    } catch {
+        return [];
+    }
+}
+
+function savePlace() {
+    const { lat, lng, name } = place;
+    if (savedLocations.some((saved) => saved.lat === lat && saved.lng === lng)) {
+        notify("This place is already saved.");
+        return;
+    }
+    updateSavedLocations([...savedLocations, { lat, lng, name }]);
+    notify("Saved.");
+}
+
+function updateSavedLocations(locations) {
+    savedLocations = locations;
+    localStorage.setItem("geopulseSavedLocations", JSON.stringify(locations));
+    showSavedLocations();
+}
+
+function showSavedLocations() {
+    $("saved-empty").hidden = savedLocations.length > 0;
+    $("export").hidden = savedLocations.length === 0;
+    $("saved-list").replaceChildren(...savedLocations.map((saved) => {
+        const item = document.createElement("li");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.textContent = saved.name;
+        open.addEventListener("click", () => showPlace(saved.lat, saved.lng, saved.name));
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "icon";
+        remove.textContent = "✕";
+        remove.setAttribute("aria-label", `Remove ${saved.name}`);
+        remove.addEventListener("click", () => updateSavedLocations(savedLocations.filter((other) => other !== saved)));
+        item.append(open, remove);
+        return item;
+    }));
 }
 
 const EXPORTERS = {
@@ -504,139 +584,4 @@ function exportLocations(format) {
     link.download = `geopulse-locations.${format}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-
-/**
- * 5. ADVANCED FEATURES (Corrected for Security)
- */
-
-function calculateRoute() {
-    // SECURITY CHECK: Ensure keys are loaded before proceeding
-    if (!MAPBOX_ACCESS_TOKEN) {
-        showNotification("Route service is initializing...", "warning");
-        return;
-    }
-
-    const start = document.getElementById("route-start").value;
-    const end = document.getElementById("route-end").value;
-    
-    if (!start || !end) {
-        showNotification("Please enter both start and destination", "warning");
-        return;
-    }
-    
-    const routeTypeEl = document.querySelector(".route-type.active");
-    const routeType = routeTypeEl ? routeTypeEl.getAttribute("data-type") : "driving";
-    
-    // UI Feedback
-    const routeBtn = document.getElementById("calculate-route");
-    routeBtn.classList.add("button-loading");
-    routeBtn.disabled = true;
-    
-    // Geocode both points using the fetched token
-    Promise.all([
-        fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(start)}.json?access_token=${MAPBOX_ACCESS_TOKEN}`).then(res => res.json()),
-        fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(end)}.json?access_token=${MAPBOX_ACCESS_TOKEN}`).then(res => res.json())
-    ])
-    .then(([startData, endData]) => {
-        if (!startData.features?.length || !endData.features?.length) {
-            throw new Error("One or both locations could not be found.");
-        }
-        
-        const startCoords = startData.features[0].geometry.coordinates;
-        const endCoords = endData.features[0].geometry.coordinates;
-        
-        // Directions API call
-        return fetch(`https://api.mapbox.com/directions/v5/mapbox/${routeType}/${startCoords[0]},${startCoords[1]};${endCoords[0]},${endCoords[1]}?steps=true&geometries=geojson&access_token=${MAPBOX_ACCESS_TOKEN}`)
-            .then(res => res.json());
-    })
-    .then(routeData => {
-        routeBtn.classList.remove("button-loading");
-        routeBtn.disabled = false;
-        
-        if (!routeData.routes?.length) throw new Error("No route found.");
-        
-        const route = routeData.routes[0];
-        drawRoute(route); // Helper to handle map layers
-        displayRouteMetrics(route.distance, route.duration);
-    })
-    .catch(error => {
-        routeBtn.classList.remove("button-loading");
-        routeBtn.disabled = false;
-        showNotification(error.message, "error");
-    });
-}
-
-function startVoiceRecognition() {
-    if (!('webkitSpeechRecognition' in window)) {
-        showNotification("Voice recognition not supported in this browser.", "error");
-        return;
-    }
-    
-    const recognition = new webkitSpeechRecognition();
-    recognition.lang = 'en-US';
-    showNotification("Listening...", "info");
-    
-    recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        document.getElementById("location-input").value = transcript;
-        searchLocation(transcript); // searchLocation already has the token check
-    };
-    
-    recognition.start();
-}
-
-/**
- * 6. MAP LAYER HELPERS
- */
-
-function drawRoute(route) {
-    if (!map) return;
-
-    if (map.getSource('route')) {
-        map.getSource('route').setData({
-            'type': 'Feature',
-            'properties': {},
-            'geometry': route.geometry
-        });
-    } else {
-        map.addSource('route', {
-            'type': 'geojson',
-            'data': {
-                'type': 'Feature',
-                'properties': {},
-                'geometry': route.geometry
-            }
-        });
-        
-        map.addLayer({
-            'id': 'route',
-            'type': 'line',
-            'source': 'route',
-            'layout': { 'line-join': 'round', 'line-cap': 'round' },
-            'paint': { 'line-color': '#FFD700', 'line-width': 5 }
-        });
-    }
-
-    // Zoom map to fit the route
-    const bounds = route.geometry.coordinates.reduce((acc, coord) => {
-        return acc.extend(coord);
-    }, new mapboxgl.LngLatBounds(route.geometry.coordinates[0], route.geometry.coordinates[0]));
-    
-    map.fitBounds(bounds, { padding: 50 });
-}
-
-function displayRouteMetrics(distanceInMeters, durationInSeconds) {
-    const routeDetails = document.getElementById("route-details");
-    const distEl = document.getElementById("route-distance");
-    const durEl = document.getElementById("route-duration");
-    
-    routeDetails.classList.remove("hidden");
-    
-    const km = distanceInMeters / 1000;
-    const distanceStr = useKilometers ? `${km.toFixed(1)} km` : `${(km * 0.621).toFixed(1)} mi`;
-    const durationStr = `${Math.floor(durationInSeconds / 3600)}h ${Math.round((durationInSeconds % 3600) / 60)}m`;
-    
-    distEl.textContent = `Distance: ${distanceStr}`;
-    durEl.textContent = `Duration: ${durationStr}`;
 }
