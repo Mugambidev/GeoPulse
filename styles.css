@@ -125,7 +125,7 @@ button.small {
     border-radius: 15px;
 }
 
-#mode-toggle, #user-account {
+#mode-toggle {
     background: var(--primary-dark);
     color: var(--accent-color);
     width: 40px;
@@ -496,6 +496,7 @@ body.light-mode .feature i {
 }
 
 .share-buttons, .export-buttons {
+    flex-wrap: wrap;
     display: flex;
     gap: 0.8rem;
     margin-top: 1.5rem;
@@ -503,6 +504,10 @@ body.light-mode .feature i {
 
 .share-buttons button, .export-buttons button {
     flex: 1;
+}
+
+.share-buttons button {
+    min-width: calc(50% - 0.4rem);
 }
 
 #share-url {
@@ -519,22 +524,6 @@ body.light-mode .feature i {
 body.light-mode #share-url {
     background: rgba(0,0,0,0.05);
     color: var(--light-text);
-}
-
-.form-footer {
-    text-align: center;
-    margin-top: 1rem;
-    font-size: 0.9rem;
-}
-
-.form-footer a {
-    color: var(--accent-color);
-    text-decoration: none;
-    font-weight: bold;
-}
-
-body.light-mode .form-footer a {
-    color: var(--primary-color);
 }
 
 .hidden {
